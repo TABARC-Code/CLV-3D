@@ -12,6 +12,10 @@
 // Forward Declaration for Compiler
 void saveBaseline();
 
+static float fmap(float x, float from_low, float from_high, float to_low, float to_high) {
+    return to_low + (x - from_low) * (to_high - to_low) / (from_high - from_low);
+}
+
 // I2C Address
 #define BME680_EXT_ADDR 0x77
 
@@ -160,7 +164,7 @@ void loop() {
 
     // Adaptive IAQ Logic
     float currentGasRes = bmeOk ? (bmeExt.gas_resistance / 1000.0) : gasBaseline;
-    float iaqCalculated = map(constrain(currentGasRes, gasBaseline * 0.1, gasBaseline), gasBaseline, gasBaseline * 0.1, 0, 500);
+    float iaqCalculated = fmap(constrain(currentGasRes, gasBaseline * 0.1f, gasBaseline), gasBaseline, gasBaseline * 0.1f, 0.0f, 500.0f);
 
     // --- Self-Healing Baseline Logic ---
     if (currentGasRes > gasBaseline) {

@@ -10,6 +10,10 @@
 // Forward Declaration for Compiler
 void saveBaseline();
 
+static float fmap(float x, float from_low, float from_high, float to_low, float to_high) {
+    return to_low + (x - from_low) * (to_high - to_low) / (from_high - from_low);
+}
+
 // I2C Address
 #define BME680_EXT_ADDR 0x77
 
@@ -122,7 +126,7 @@ void loop() {
 
     // Adaptive IAQ Logic
     float currentGasRes = bmeOk ? (bmeExt.gas_resistance / 1000.0) : gasBaseline;
-    float iaqCalculated = map(constrain(currentGasRes, gasBaseline * 0.1, gasBaseline), gasBaseline, gasBaseline * 0.1, 0, 500);
+    float iaqCalculated = fmap(constrain(currentGasRes, gasBaseline * 0.1f, gasBaseline), gasBaseline, gasBaseline * 0.1f, 0.0f, 500.0f);
 
     // --- Self-Healing Baseline Logic ---
     // 1. Upward (Standard): If air is cleaner than base, jump up.
@@ -151,11 +155,11 @@ void loop() {
 
     // Filter Smoothing
     smoothedIAQ = (iaqCalculated * uiSmoothingFactor) + (smoothedIAQ * (1.0 - uiSmoothingFactor));
-    
-    float rawPM = pmSuccess ? (float)pmData.pm25_env : 0;
-    float rawPM10 = pmSuccess ? (float)pmData.pm10_env : 0;
-    smoothedPM25 = (rawPM * uiSmoothingFactor) + (smoothedPM25 * (1.0 - uiSmoothingFactor));
-    smoothedPM10 = (rawPM10 * uiSmoothingFactor) + (smoothedPM10 * (1.0 - uiSmoothingFactor));
+
+    if (pmSuccess) {
+        smoothedPM25 = ((float)pmData.pm25_env * uiSmoothingFactor) + (smoothedPM25 * (1.0 - uiSmoothingFactor));
+        smoothedPM10 = ((float)pmData.pm10_env * uiSmoothingFactor) + (smoothedPM10 * (1.0 - uiSmoothingFactor));
+    }
 
     // Populate Protocol
     float tRaw = bmeExt.temperature;

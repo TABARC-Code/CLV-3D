@@ -67,9 +67,9 @@ uint16_t getIAQColor(float val) {
 }
 
 void onDataRecv(const esp_now_recv_info *info, const uint8_t *incomingData, int len) {
-    Serial.printf("Received %d bytes from Node %d\n", len, ((SensorData*)incomingData)->senderNode);
     if (len == sizeof(SensorData)) {
         SensorData *newData = (SensorData *)incomingData;
+        Serial.printf("Received %d bytes from Node %d\n", len, newData->senderNode);
         if (newData->senderNode == 2) {
             if (!esp_now_is_peer_exist(info->src_addr)) {
                 memcpy(node2Mac, info->src_addr, 6);
@@ -304,11 +304,6 @@ void loop() {
             return;
         }
         if (millis() - lastPageSwitch > 600) {
-            TS_Point p2 = touch.getPoint();
-            // Touch mapping (Hardware Corrected)
-            long px2 = map(p2.y, 200, 3800, 0, 320);
-            long py2 = map(p2.x, 200, 3800, 0, 240);
-
             if (currentPage == 2) {
                 if (px > 0 && px <= 160 && py > 165) {
                     sendControlCommand(0, node2Data.fanSpeed); // AUTO (tell it to resume from its current state if possible)

@@ -83,24 +83,24 @@ The system operates autonomously, adjusting fan speed based on air quality and m
 
 - **Input**: BME680 (Internal) VOC IAQ Index (0-500 scale).
 - **Output**: 0-10V DAC Signal to Rhino Ultra 150 EC.
-- **Baseline**: 20% speed (~120 m³/h) for constant circulation when IAQ < 50.
+- **Baseline**: 10% speed for constant circulation when IAQ < 50.
 - **Gradient**: Proportional ramp from 20% to 80% as IAQ index rises from 50 to 200.
 - **Peak**: 100% speed if IAQ index exceeds 300 or Particulate Matter (PM2.5) exceeds 50 µg/m³.
 - **Smoothing**: Exponential Moving Average (EMA) with a 0.2 smoothing factor to prevent rapid speed changes.
 
 ### 2. Adaptive "Smart Idle" Mode
 
-- **Condition**: If `Internal IAQ < 30` for > 30 minutes, the fan drops to **0% speed**.
+- **Condition**: If `Internal IAQ < 35` for > 30 minutes, the fan drops to **0% speed**.
 - **Adaptive Sniffing**:
   - **Standard**: 2 mins at 20% every 6 hours (if idle < 24h).
   - **Deep Sleep**: 2 mins at 20% every 24 hours (if idle > 24h).
-- **Instant Wake**: Fan resumes normal operation if `IAQ > 55` or `PM2.5 > 15`.
+- **Instant Wake**: Fan resumes normal operation if `IAQ > 100` or `PM2.5 > 15`.
 
 ### 3. G4 Filter Monitoring (Differential Pressure)
 
 - **Method**: Comparison between Node 2 (Plenum) and Node 3 (Filter) BME680 pressure readings.
-- **Threshold**: Final Pressure Drop = 250 Pa (normalized for current fan speed).
-- **Alert**: "Replace G4 Filter" warning displayed on Node 1 when the normalized delta exceeds 250 Pa.
+- **Threshold**: Alert fires when the tare-corrected pressure drop across the G4 filters exceeds 5 Pa above the clean baseline.
+- **Alert**: "Replace G4 Filter" warning displayed on Node 1 when the delta exceeds the threshold for 30 consecutive seconds.
 
 ### 4. Carbon Filter Efficiency Monitoring
 
@@ -128,10 +128,11 @@ To prevent the "Normalization Trap"—where sensors in clean, filtered air drift
 
 The Hub (Node 1) provides the primary interface for monitoring system health and air quality.
 
-- **Display**: 320x240 Landscape mode with dual-page touch navigation (Dashboard vs. System Status).
+- **Display**: 320x240 Landscape mode with three-page touch navigation (Dashboard, System Status, Manual Fan Control).
 - **Diagnostics**: Real-time Node RSSI (dBm) and heartbeat indicators for all wireless sensors.
 - **Alerting**: High-visibility headers for critical maintenance (`REPLACE G4` in Red, `REPLACE CARBON` in Orange).
 - **Power Management**: Backlight automatically dims after 5 minutes of inactivity and turns off after 15 minutes. Wake-on-touch is supported.
+- **Manual Fan Control**: Page 3 allows setting fan speed manually (0–100% in 10% steps) with AUTO and BOOST presets. Manual mode auto-reverts to autonomous control after 10 minutes.
 
 ---
 

@@ -10,6 +10,10 @@
 // Forward Declaration for Compiler
 void saveBaselines();
 
+static float fmap(float x, float from_low, float from_high, float to_low, float to_high) {
+    return to_low + (x - from_low) * (to_high - to_low) / (from_high - from_low);
+}
+
 // I2C Addresses
 #define BME680_INTERNAL_ADDR 0x77
 #define BME680_PLENUM_ADDR   0x76 
@@ -226,7 +230,7 @@ void loop() {
     float iaqInternal = 0;
     if (okInternal) {
         float rInt = bmeInternal.gas_resistance / 1000.0;
-        iaqInternal = map(constrain(rInt, gasBaselineInternal*0.1, gasBaselineInternal), gasBaselineInternal, gasBaselineInternal*0.1, 0, 500);
+        iaqInternal = fmap(constrain(rInt, gasBaselineInternal*0.1f, gasBaselineInternal), gasBaselineInternal, gasBaselineInternal*0.1f, 0.0f, 500.0f);
         
         // If Internal sees cleaner air, update its baseline.
         smoothedIAQInternal = (iaqInternal * uiSmoothingFactor) + (smoothedIAQInternal * (1.0 - uiSmoothingFactor));
@@ -278,23 +282,23 @@ void loop() {
         if (rPlen > gasBaselinePlenum) gasBaselinePlenum = (rPlen * gasBaselineWeight) + (gasBaselinePlenum * (1.0-gasBaselineWeight));
 
         // Use individual baseline for IAQ calculation (fixes the scale gap)
-        iaqPlenum = map(constrain(rPlen, gasBaselinePlenum*0.1, gasBaselinePlenum), gasBaselinePlenum, gasBaselinePlenum*0.1, 0, 500);
+        iaqPlenum = fmap(constrain(rPlen, gasBaselinePlenum*0.1f, gasBaselinePlenum), gasBaselinePlenum, gasBaselinePlenum*0.1f, 0.0f, 500.0f);
         
         // UI Smoothing
         smoothedIAQPlenum = (iaqPlenum * uiSmoothingFactor) + (smoothedIAQPlenum * (1.0 - uiSmoothingFactor));
         
-        // CLAMP: Physics check. Air after the filter cannot be dirtier than air before it. 
+        // CLAMP: Physics check. Air after the filter cannot be dirtier than air before it.
         if (smoothedIAQPlenum > smoothedIAQInternal) {
+            float preclampPlenumIAQ = smoothedIAQPlenum;
             smoothedIAQPlenum = smoothedIAQInternal;
-            
+
             if (smoothedIAQInternal < 50.0) {
-                // If the Plenum 'thinks' it is dirtier than the main cabinet air, it must be drifted.
-                if (smoothedIAQPlenum > (smoothedIAQInternal + 5.0)) {
-                    float rPlen = bmePlenum.gas_resistance / 1000.0;
-                    gasBaselinePlenum = (rPlen * 0.05) + (gasBaselinePlenum * 0.95);
+                // Large overshoot means the Plenum baseline has drifted; nudge it down.
+                if (preclampPlenumIAQ > (smoothedIAQInternal + 5.0)) {
+                    gasBaselinePlenum = (rPlen * 0.05f) + (gasBaselinePlenum * 0.95f);
                 }
             }
-        } 
+        }
         if (millis() - lastLogTime > 5000) {
             Serial.printf("Plenum  : %.1fkOhm [Base: %.1f] IAQ: %.0f (Smooth: %.0f)\n", rPlen, gasBaselinePlenum, iaqPlenum, smoothedIAQPlenum);
             lastLogTime = millis();
