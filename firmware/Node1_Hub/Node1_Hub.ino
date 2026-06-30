@@ -34,6 +34,13 @@ Adafruit_STMPE610 touch = Adafruit_STMPE610(STMPE_CS);
 
 SensorData node2Data;
 SensorData node4Data;
+// Consistent snapshots taken at the start of each display refresh so that
+// drawing functions never observe a partially-updated struct (ESP-NOW callback
+// runs on Core 0, display code runs on Core 1).
+SensorData snapNode2;
+SensorData snapNode4;
+static portMUX_TYPE sensorMux = portMUX_INITIALIZER_UNLOCKED;
+bool lastAlertState = false;
 uint8_t currentPage = 0;
 uint32_t lastSeenNode2 = 0, lastSeenNode3 = 0, lastSeenNode4 = 0;
 int8_t rssiNode2 = 0, rssiNode3 = 0, rssiNode4 = 0;
@@ -82,15 +89,21 @@ void onDataRecv(const esp_now_recv_info *info, const uint8_t *incomingData, int 
             }
             lastSeenNode2 = millis();
             rssiNode2 = info->rx_ctrl->rssi;
+            portENTER_CRITICAL(&sensorMux);
             node2Data = *newData;
+            portEXIT_CRITICAL(&sensorMux);
         } else if (newData->senderNode == 3) {
             lastSeenNode3 = millis();
             rssiNode3 = info->rx_ctrl->rssi;
+            portENTER_CRITICAL(&sensorMux);
             node2Data.filterStaticP = newData->filterStaticP;
+            portEXIT_CRITICAL(&sensorMux);
         } else if (newData->senderNode == 4) {
             lastSeenNode4 = millis();
             rssiNode4 = info->rx_ctrl->rssi;
+            portENTER_CRITICAL(&sensorMux);
             node4Data = *newData;
+            portEXIT_CRITICAL(&sensorMux);
         }
         // updateDisplay() REMOVED from this interrupt/callback to prevent severe SPI bus collisions!
         // The display is now safely and smoothly updated by the 1-second background refresh in loop().
@@ -103,9 +116,9 @@ void drawHeader() {
     if (currentPage == 1) { headerCol = 0x3186; alertMsg = "SYSTEM STATUS"; }
     else if (currentPage == 2) { headerCol = 0x9300; alertMsg = "MANUAL FAN CONTROL"; }
 
-    if (node2Data.filterAlert && node2Data.carbonAlert) { headerCol = CLR_BAD; alertMsg = "!! CLOGGED FILTERS !!"; }
-    else if (node2Data.filterAlert) { headerCol = CLR_BAD; alertMsg = "!! REPLACE G4 FILTER !!"; }
-    else if (node2Data.carbonAlert) { headerCol = CLR_WARN; alertMsg = "!! REPLACE CARBON FILTER !!"; }
+    if (snapNode2.filterAlert && snapNode2.carbonAlert) { headerCol = CLR_BAD; alertMsg = "!! CLOGGED FILTERS !!"; }
+    else if (snapNode2.filterAlert) { headerCol = CLR_BAD; alertMsg = "!! REPLACE G4 FILTER !!"; }
+    else if (snapNode2.carbonAlert) { headerCol = CLR_WARN; alertMsg = "!! REPLACE CARBON FILTER !!"; }
     
     tft.fillRect(0, 0, 320, 35, headerCol);
     tft.setFont(&FreeSansBold9pt7b);
@@ -188,7 +201,7 @@ void updatePage2() {
     tft.setTextColor(CLR_TEXT);
     char buf[16];
     int16_t x1, y1; uint16_t w, h;
-    uint8_t displaySpeed = (millis() - lastManualPressTime < 3000) ? currentManualSpeed : node2Data.fanSpeed;
+    uint8_t displaySpeed = (millis() - lastManualPressTime < 3000) ? currentManualSpeed : snapNode2.fanSpeed;
     sprintf(buf, "%d%%", displaySpeed);
     tft.getTextBounds(buf, 0, 0, &x1, &y1, &w, &h);
     tft.setCursor(160 - (w/2), 125); 
@@ -207,34 +220,40 @@ void updatePage0() {
     int card_mid_y = 60 + 24; 
     
     // Internal VOC (Card center X = 80)
-    sprintf(buf, "%.0f", node2Data.internalVOC);
+    sprintf(buf, "%.0f", snapNode2.internalVOC);
     tft.getTextBounds(buf, 0, 0, &x1, &y1, &w, &h);
-    tft.setCursor(80 - (w/2), card_mid_y - (y1 + h/2)); 
-    tft.setTextColor(getIAQColor(node2Data.internalVOC));
+    tft.setCursor(80 - (w/2), card_mid_y - (y1 + h/2));
+    tft.setTextColor(getIAQColor(snapNode2.internalVOC));
     tft.print(buf);
-    
+
     // External VOC (Card center X = 240)
-    sprintf(buf, "%.0f", node4Data.externalVOC);
+    sprintf(buf, "%.0f", snapNode4.externalVOC);
     tft.getTextBounds(buf, 0, 0, &x1, &y1, &w, &h);
     tft.setCursor(240 - (w/2), card_mid_y - (y1 + h/2));
-    tft.setTextColor(getIAQColor(node4Data.externalVOC));
+    tft.setTextColor(getIAQColor(snapNode4.externalVOC));
     tft.print(buf);
-    
+
     // Detailed Comparison block
     tft.setFont(&FreeSans9pt7b);
     tft.setTextColor(CLR_TEXT);
     tft.fillRect(15, 135, 290, 78, CLR_BG);
-    
-    float x_det = 80; 
-    tft.setCursor(x_det, 150); tft.printf("PM2.5: %.1f | %.1f", (float)node2Data.particulate, (float)node4Data.externalParticulate);
-    tft.setCursor(x_det, 170); tft.printf("PM10 : %.1f | %.1f", (float)node2Data.particulate10, (float)node4Data.externalParticulate10);
-    tft.setCursor(x_det, 190); tft.printf("Temp : %.1f | %.1f", node2Data.internalTemp, node4Data.externalTemp);
-    tft.setCursor(x_det, 210); tft.printf("Humid: %.1f | %.1f", node2Data.internalHum, node4Data.externalHum);
+
+    float x_det = 80;
+    tft.setCursor(x_det, 150); tft.printf("PM2.5: %.1f | %.1f", snapNode2.particulate, snapNode4.externalParticulate);
+    tft.setCursor(x_det, 170); tft.printf("PM10 : %.1f | %.1f", snapNode2.particulate10, snapNode4.externalParticulate10);
+    tft.setCursor(x_det, 190); tft.printf("Temp : %.1f | %.1f", snapNode2.internalTemp, snapNode4.externalTemp);
+    tft.setCursor(x_det, 210); tft.printf("Humid: %.1f | %.1f", snapNode2.internalHum, snapNode4.externalHum);
 }
 
 void updateDisplay() {
+    // Snapshot sensor structs once so all drawing functions read a consistent view.
+    portENTER_CRITICAL(&sensorMux);
+    snapNode2 = node2Data;
+    snapNode4 = node4Data;
+    portEXIT_CRITICAL(&sensorMux);
+
     if (currentPage == 0) {
-        drawHeader(); // Live header refresh
+        drawHeader();
         updatePage0();
     } else if (currentPage == 1) {
         tft.setFont(&FreeSans9pt7b);
@@ -247,21 +266,14 @@ void updateDisplay() {
             if (al) tft.printf("%d dBm", rs); else tft.print("OFFLINE");
         };
         ds(75, lastSeenNode2, rssiNode2, CLR_GOOD);
-        ds(115, lastSeenNode3, rssiNode3, CLR_ACCENT); 
+        ds(115, lastSeenNode3, rssiNode3, CLR_ACCENT);
         ds(155, lastSeenNode4, rssiNode4, CLR_PURPLE);
-        
+
         tft.fillRect(10, 195, 300, 25, CLR_BG);
         tft.setCursor(10, 215); tft.setTextColor(0xAD55);
-        tft.printf("Fan: %d%% | Plenum VOC: %.0f", node2Data.fanSpeed, node2Data.plenumVOC);
+        tft.printf("Fan: %d%% | Plenum VOC: %.0f", snapNode2.fanSpeed, snapNode2.plenumVOC);
     } else if (currentPage == 2) {
         updatePage2();
-    }
-    
-    static bool lastAlertState = false;
-    bool currentAlertState = (node2Data.filterAlert || node2Data.carbonAlert);
-    if (currentAlertState != lastAlertState) {
-        if (currentPage == 0) drawPage0Static(); else drawPage1Static();
-        lastAlertState = currentAlertState;
     }
 }
 
@@ -345,10 +357,20 @@ void loop() {
         isDimmed = true; analogWrite(TFT_LED, 25);
     }
 
-    // Background Display Refresh (Updates numbers and clears alerts automatically)
+    // Background Display Refresh
     if (!isSleeping && (millis() - lastDisplayUpdate > displayInterval)) {
         updateDisplay();
         lastDisplayUpdate = millis();
+    }
+
+    // Alert state change: redraw the correct static page layout then refresh dynamic fields.
+    bool currentAlertState = (node2Data.filterAlert || node2Data.carbonAlert);
+    if (!isSleeping && currentAlertState != lastAlertState) {
+        if (currentPage == 0) drawPage0Static();
+        else if (currentPage == 1) drawPage1Static();
+        else drawPage2Static();
+        updateDisplay();
+        lastAlertState = currentAlertState;
     }
 
     delay(50); // Faster loop for more responsive UI

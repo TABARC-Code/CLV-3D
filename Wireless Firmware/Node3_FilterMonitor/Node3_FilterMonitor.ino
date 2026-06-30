@@ -26,6 +26,8 @@ void setup() {
         Serial.println("Filter BME680 Fail");
     }
 
+    bmeFilter.setTemperatureOversampling(BME680_OS_8X);
+    bmeFilter.setHumidityOversampling(BME680_OS_2X);
     bmeFilter.setPressureOversampling(BME680_OS_4X);
     bmeFilter.setIIRFilterSize(BME680_FILTER_SIZE_3);
 

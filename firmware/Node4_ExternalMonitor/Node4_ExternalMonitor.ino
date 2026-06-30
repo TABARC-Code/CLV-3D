@@ -124,37 +124,37 @@ void loop() {
     PM25_AQI_Data pmData;
     bool pmSuccess = pm25.read(&pmData);
 
-    // Adaptive IAQ Logic
-    float currentGasRes = bmeOk ? (bmeExt.gas_resistance / 1000.0) : gasBaseline;
-    float iaqCalculated = fmap(constrain(currentGasRes, gasBaseline * 0.1f, gasBaseline), gasBaseline, gasBaseline * 0.1f, 0.0f, 500.0f);
+    // Adaptive IAQ Logic — only update when BME read succeeded to avoid EMA
+    // pulling smoothedIAQ toward 0 on sensor failure (which would falsely signal
+    // clean air to Node2's unified baseline sync).
+    if (bmeOk) {
+        float currentGasRes = bmeExt.gas_resistance / 1000.0;
+        float iaqCalculated = fmap(constrain(currentGasRes, gasBaseline * 0.1f, gasBaseline), gasBaseline, gasBaseline * 0.1f, 0.0f, 500.0f);
 
-    // --- Self-Healing Baseline Logic ---
-    // 1. Upward (Standard): If air is cleaner than base, jump up.
-    if (currentGasRes > gasBaseline) {
-        gasBaseline = (currentGasRes * gasBaselineWeight) + (gasBaseline * (1.0 - gasBaselineWeight));
-        gasBaseline = constrain(gasBaseline, 10.0, 1500.0); // Reality Cap
-        // No immediate save here to prevent spam during initial climb. 
-        // Periodic save handles this.
-    }
-    // 2. Downward (Drift Correction): If air is stable (>10 IAQ) for 5 minutes.
-    else if (smoothedIAQ > 10.0) {
-        if (abs(smoothedIAQ - lastVocSyncRef) < 5.0) { // Tightened stability window
-            if (millis() - lastDriftCheckTime > 300000) { 
-                // Nudge baseline 10% closer to current resistance (Gentler)
-                gasBaseline = (gasBaseline * 0.90) + (currentGasRes * 0.10);
-                gasBaseline = constrain(gasBaseline, 10.0, 1500.0);
-                saveBaseline(); // Immediate Save
-                lastDriftCheckTime = millis();
-                Serial.println(">> VOC Drift Correction: Nudging Baseline Down.");
-            }
-        } else {
-            lastDriftCheckTime = millis();
-            lastVocSyncRef = smoothedIAQ;
+        // --- Self-Healing Baseline Logic ---
+        // 1. Upward (Standard): If air is cleaner than base, jump up.
+        if (currentGasRes > gasBaseline) {
+            gasBaseline = (currentGasRes * gasBaselineWeight) + (gasBaseline * (1.0 - gasBaselineWeight));
+            gasBaseline = constrain(gasBaseline, 10.0, 1500.0);
         }
-    }
+        // 2. Downward (Drift Correction): If air is stable (>10 IAQ) for 5 minutes.
+        else if (smoothedIAQ > 10.0) {
+            if (abs(smoothedIAQ - lastVocSyncRef) < 5.0) {
+                if (millis() - lastDriftCheckTime > 300000) {
+                    gasBaseline = (gasBaseline * 0.90) + (currentGasRes * 0.10);
+                    gasBaseline = constrain(gasBaseline, 10.0, 1500.0);
+                    saveBaseline();
+                    lastDriftCheckTime = millis();
+                    Serial.println(">> VOC Drift Correction: Nudging Baseline Down.");
+                }
+            } else {
+                lastDriftCheckTime = millis();
+                lastVocSyncRef = smoothedIAQ;
+            }
+        }
 
-    // Filter Smoothing
-    smoothedIAQ = (iaqCalculated * uiSmoothingFactor) + (smoothedIAQ * (1.0 - uiSmoothingFactor));
+        smoothedIAQ = (iaqCalculated * uiSmoothingFactor) + (smoothedIAQ * (1.0 - uiSmoothingFactor));
+    }
 
     if (pmSuccess) {
         smoothedPM25 = ((float)pmData.pm25_env * uiSmoothingFactor) + (smoothedPM25 * (1.0 - uiSmoothingFactor));

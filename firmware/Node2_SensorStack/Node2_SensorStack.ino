@@ -57,9 +57,10 @@ float gasBaselinePlenum = 50.0;
 const float gasBaselineWeight = 0.05; 
 float smoothedFanSpeed = 0.0; 
 const float fanSmoothingFactor = 0.2; 
-float lastFilterPressure = 101325.0; 
-uint32_t carbonAlertStartTime = 0; 
-uint32_t filterAlertStartTime = 0; 
+volatile float lastFilterPressure = 101325.0;
+uint32_t carbonAlertStartTime = 0;
+uint32_t carbonClearStartTime = 0;
+uint32_t filterAlertStartTime = 0;
 
 // Manual Control State
 bool isManualMode = false;
@@ -86,7 +87,7 @@ Preferences preferences;
 uint32_t lastBaselineSaveTime = 0;
 uint32_t vocStableStartTime = 0;
 float lastVocSyncRef = 0;
-float lastExternalVOC = 30.0; 
+volatile float lastExternalVOC = 30.0; // written by onDataRecv (Core 0), read by loop() (Core 1)
 uint32_t lastDriftCheckTime = 0;
 float lastDriftRef = 0;
 const uint32_t DRIFT_WINDOW_MS = 900000; // 15 Minutes for a drift nudge
@@ -403,11 +404,11 @@ void loop() {
             long pm25Speed = MIN_FAN_SPEED;
             long pm10Speed = MIN_FAN_SPEED;
 
-            if (smoothedIAQInternal > 50) vocSpeed = map((long)smoothedIAQInternal, 50, 200, MIN_FAN_SPEED, MAX_FAN_SPEED);
+            if (smoothedIAQInternal > 50) vocSpeed = (long)fmap(smoothedIAQInternal, 50.0f, 200.0f, (float)MIN_FAN_SPEED, (float)MAX_FAN_SPEED);
             if (smoothedIAQInternal > 300) vocSpeed = PEAK_FAN_SPEED;
 
-            if (smoothedPM25 > PM_WAKE_THRESHOLD) pm25Speed = map((long)smoothedPM25, (long)PM_WAKE_THRESHOLD, 150, MIN_FAN_SPEED, PEAK_FAN_SPEED);
-            if (smoothedPM10 > PM10_WAKE_THRESHOLD) pm10Speed = map((long)smoothedPM10, (long)PM10_WAKE_THRESHOLD, 300, MIN_FAN_SPEED, PEAK_FAN_SPEED);
+            if (smoothedPM25 > PM_WAKE_THRESHOLD) pm25Speed = (long)fmap(smoothedPM25, PM_WAKE_THRESHOLD, 150.0f, (float)MIN_FAN_SPEED, (float)PEAK_FAN_SPEED);
+            if (smoothedPM10 > PM10_WAKE_THRESHOLD) pm10Speed = (long)fmap(smoothedPM10, PM10_WAKE_THRESHOLD, 300.0f, (float)MIN_FAN_SPEED, (float)PEAK_FAN_SPEED);
 
             // Select the highest required speed
             long highestSpeed = max(vocSpeed, max(pm25Speed, pm10Speed));
@@ -445,11 +446,11 @@ void loop() {
     }
 
     // G4 Filter Health (Pressure Differential with Software Tare)
-    float pInt = bmeInternal.pressure;
-    float pFil = lastFilterPressure;
-    float g4Drop = (pInt - pFil) - G4_FILTER_TARE_OFFSET;
-
     if (okInternal) {
+        float pInt = bmeInternal.pressure;
+        float pFil = lastFilterPressure;
+        float g4Drop = (pInt - pFil) - G4_FILTER_TARE_OFFSET;
+
         // Only evaluate pressure drop if the fan is actually pulling significant air
         if (smoothedFanSpeed > 30.0 && g4Drop > G4_ALERT_THRESHOLD) {
             if (filterAlertStartTime == 0) filterAlertStartTime = millis();
@@ -472,23 +473,33 @@ void loop() {
     if (okPlenum) currentData.plenumStaticP = bmePlenum.pressure;
 
     // Carbon Filter Health (Efficiency check with time-based window)
-    if (smoothedIAQInternal > 100.0) { 
+    if (smoothedIAQInternal > 100.0) {
         float efficiency = 0;
         if (smoothedIAQInternal > 0.1) { // Zero-Division Shield
             efficiency = (smoothedIAQInternal - smoothedIAQPlenum) / smoothedIAQInternal;
         }
-        
+
         if (efficiency < 0.5) {
+            carbonClearStartTime = 0; // Reset recovery timer
             if (carbonAlertStartTime == 0) carbonAlertStartTime = millis();
             if (millis() - carbonAlertStartTime > CARBON_ALERT_WINDOW_MS) {
                 currentData.carbonAlert = true;
             }
         } else {
             carbonAlertStartTime = 0;
-            currentData.carbonAlert = false;
+            // Require sustained recovery (60 s) before clearing a confirmed alert to prevent
+            // an oscillating filter from repeatedly resetting the 5-minute confirmation window.
+            if (currentData.carbonAlert) {
+                if (carbonClearStartTime == 0) carbonClearStartTime = millis();
+                if (millis() - carbonClearStartTime > 60000) {
+                    currentData.carbonAlert = false;
+                    carbonClearStartTime = 0;
+                }
+            }
         }
     } else {
         carbonAlertStartTime = 0;
+        carbonClearStartTime = 0;
         currentData.carbonAlert = false;
     }
 
